@@ -1,6 +1,6 @@
 # SwipeClean
 
-SwipeClean 是一个使用 Unity 6.3 LTS 开发的竖屏、离线清洁解压游戏。本仓库以需求分解和详细设计为规范来源，当前开发基线覆盖 M0 工程骨架与 M1 可玩纵向切片。
+SwipeClean 是一个使用 Unity 6.3 LTS 开发的竖屏、离线清洁解压游戏。当前处于 **M1 手感原型后期**，Android 开发版为 `0.1.5`。一关可玩，M1 真机与手感验收待完成。详见[开发状态](Documentation/DevelopmentStatus.md)。
 
 ## 当前开发基线
 
@@ -20,13 +20,14 @@ Localization `1.5.13` 按设计保留为 M2 内容管线依赖；当前 M1 原�
 4. 执行菜单 `SwipeClean > Project > Configure Project`。
 5. 打开 `Assets/SwipeClean/Scenes/Boot.unity` 并进入 Play Mode。
 
-运行时会展示可操作的原型闭环：首页 → 第 1 关 → 擦除污渍 → 结果页。所有画面均为程序化占位内容，便于先验证输入、清洁度和状态流。
+运行时可从首页进入第一关，用超细纤维干布擦除指纹，达标后查看完成反馈与擦拭前后的对比。画面和声音由程序生成，用于验证手感和流程。
 
 ## 命令行
 
 ```powershell
 $unity = 'D:\Unity\Hub\Editor\6000.3.23f1\Editor\Unity.exe'
-& $unity -batchmode -projectPath 'D:\ChatGPT\SwipeClean' -runTests -testPlatform EditMode -testResults 'Builds\TestResults\editmode.xml' -quit
+& $unity -batchmode -projectPath 'D:\ChatGPT\SwipeClean' -runTests -testPlatform EditMode -testResults 'TestResults\editmode.xml'
+& $unity -batchmode -projectPath 'D:\ChatGPT\SwipeClean' -runTests -testPlatform PlayMode -testResults 'TestResults\playmode.xml'
 & $unity -batchmode -projectPath 'D:\ChatGPT\SwipeClean' -executeMethod SwipeClean.Editor.Build.BuildCommand.BuildAndroidDevelopment -quit
 ```
 

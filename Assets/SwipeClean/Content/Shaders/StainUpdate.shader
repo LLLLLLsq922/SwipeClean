@@ -36,7 +36,6 @@ Shader "Hidden/SwipeClean/StainUpdate"
                     float strength = max(0.0, _Stamp1[index].z);
                     float deltaTime = clamp(_Stamp1[index].w, 0.0, 0.0666667);
                     state.r = max(0.0, state.r - strength * influence * deltaTime);
-                    state.b = saturate(state.b + influence * 0.04);
                 }
 
                 return saturate(state);

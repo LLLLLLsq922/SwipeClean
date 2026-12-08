@@ -8,6 +8,21 @@ namespace SwipeClean.Tests.EditMode
     public sealed class CleaningAndLevelTests
     {
         [Test]
+        public void TutorialCloth_SlowWipeIsStrongerAndPressureWidensContact()
+        {
+            var profile = ClothWipeProfile.TutorialOil;
+            var light = profile.Resolve(0f, 0f);
+            var fast = profile.Resolve(1f, 0f);
+            var firm = profile.Resolve(0f, 1f);
+
+            Assert.That(fast.StrengthPerSecond, Is.LessThan(light.StrengthPerSecond).And.GreaterThan(0f));
+            Assert.That(firm.StrengthPerSecond, Is.GreaterThan(light.StrengthPerSecond));
+            Assert.That(firm.RadiusUv, Is.GreaterThan(light.RadiusUv).And.LessThanOrEqualTo(0.08f));
+            Assert.That(light.RadiusUv, Is.EqualTo(profile.MinimumRadiusUv).And.GreaterThanOrEqualTo(0.055f));
+            Assert.That(profile.Resolve(-1f, 2f), Is.EqualTo(firm));
+        }
+
+        [Test]
         public void BrushQueue_PreservesOrderAndReportsOverflow()
         {
             var queue = new BrushCommandQueue(2);

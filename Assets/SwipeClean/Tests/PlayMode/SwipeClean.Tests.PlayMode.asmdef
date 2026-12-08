@@ -10,7 +10,8 @@
     "SwipeClean.Levels",
     "SwipeClean.UI",
     "Unity.InputSystem",
-    "Unity.InputSystem.TestFramework"
+    "Unity.InputSystem.TestFramework",
+    "Unity.ugui"
   ],
   "optionalUnityReferences": ["TestAssemblies"],
   "autoReferenced": false

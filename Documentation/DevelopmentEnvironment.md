@@ -61,7 +61,7 @@ Android 工具链应位于 `Editor/Data/PlaybackEngines/AndroidPlayer` 下。项
 4. 在 Android 真机验证竖屏、触摸输入、暂停/恢复和 30/60 FPS；
 5. iOS 工程导出后在 macOS/Xcode 完成签名与真机构建。
 
-2026-09-21 已完成触摸修复后全链路验证：EditMode 19/19、PlayMode 2/2（含真实 Touchscreen 生命周期），通过 IL2CPP/ARM64、NDK、CMake、Gradle 与 APK v2 调试签名；触摸修复入口、GPU 回读兜底和四个清洁 Shader 均存在于最终 Player 数据中。生成物位于 `Builds/Android/SwipeClean-development.apk`，该目录按约定不提交版本库。
+PlayMode 包含 GPU 渲染回归，运行时须保留图形设备。版本化 APK、测试结果和已知构建问题见 [开发状态](DevelopmentStatus.md)。`Builds/`、`TestResults/` 和 `Logs/` 由本机生成。
 
 ## 已知一次性人工步骤
 

@@ -38,7 +38,7 @@ namespace SwipeClean.Cleaning
         public bool IsCoverageReady => _initialMeanMass > 0f;
         public int PendingCommandCount => _commands.Count;
 
-        public event Action<float> CleanlinessChanged;
+        public event Action<float> CoverageSampled;
 
         public bool Initialize(int resolution = 512)
         {
@@ -146,6 +146,7 @@ namespace SwipeClean.Cleaning
             Texture source = _stateRead;
             for (var i = 0; i < _reductionChain.Count; i++)
             {
+                _reduceMaterial.SetInt("_InputIsPacked", i == 0 ? 0 : 1);
                 Graphics.Blit(source, _reductionChain[i], _reduceMaterial);
                 source = _reductionChain[i];
             }
@@ -165,12 +166,12 @@ namespace SwipeClean.Cleaning
 
         private void OnCoverageReadback(AsyncGPUReadbackRequest request, int requestGeneration)
         {
-            _coveragePending = false;
             if (!IsInitialized || requestGeneration != _generation)
             {
                 return;
             }
 
+            _coveragePending = false;
             if (request.hasError)
             {
                 _forceSynchronousCoverage = true;
@@ -180,9 +181,9 @@ namespace SwipeClean.Cleaning
             }
 
             var data = request.GetData<byte>();
-            if (data.Length >= 1)
+            if (data.Length >= 2)
             {
-                ApplyMeanMass(data[0] / 255f);
+                ApplyMeanMass(DecodeMass(data[0], data[1]));
             }
         }
 
@@ -192,11 +193,14 @@ namespace SwipeClean.Cleaning
             RenderTexture.active = _reductionChain[^1];
             var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
             pixel.ReadPixels(new Rect(0, 0, 1, 1), 0, 0, false);
-            pixel.Apply(false, false);
             RenderTexture.active = previous;
-            ApplyMeanMass(pixel.GetPixel(0, 0).r);
+            var packed = pixel.GetRawTextureData<byte>();
+            ApplyMeanMass(DecodeMass(packed[0], packed[1]));
             DestroyOwned(pixel);
         }
+
+        private static float DecodeMass(byte highByte, byte lowByte) =>
+            (highByte * 256 + lowByte) / 65535f;
 
         private void ApplyMeanMass(float currentMeanMass)
         {
@@ -206,12 +210,8 @@ namespace SwipeClean.Cleaning
                 return;
             }
 
-            var previous = Cleanliness01;
             Cleanliness01 = Mathf.Clamp01(1f - currentMeanMass / _initialMeanMass);
-            if (!Mathf.Approximately(previous, Cleanliness01))
-            {
-                CleanlinessChanged?.Invoke(Cleanliness01);
-            }
+            CoverageSampled?.Invoke(Cleanliness01);
         }
 
         private void CreateReductionChain(int resolution)
@@ -219,7 +219,7 @@ namespace SwipeClean.Cleaning
             var size = Mathf.Max(1, resolution / 2);
             while (true)
             {
-                _reductionChain.Add(CreateRenderTexture(size, size, $"SwipeClean Coverage {size}"));
+                _reductionChain.Add(CreateRenderTexture(size, size, $"SwipeClean Coverage {size}", FilterMode.Point));
                 if (size == 1)
                 {
                     break;
@@ -229,13 +229,14 @@ namespace SwipeClean.Cleaning
             }
         }
 
-        private static RenderTexture CreateRenderTexture(int width, int height, string textureName)
+        private static RenderTexture CreateRenderTexture(int width, int height, string textureName,
+            FilterMode filterMode = FilterMode.Bilinear)
         {
             var texture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32,
                 RenderTextureReadWrite.Linear)
             {
                 name = textureName,
-                filterMode = FilterMode.Bilinear,
+                filterMode = filterMode,
                 wrapMode = TextureWrapMode.Clamp,
                 useMipMap = false,
                 autoGenerateMips = false,
@@ -263,11 +264,7 @@ namespace SwipeClean.Cleaning
             for (var i = 0; i < _reductionChain.Count; i++)
             {
                 var texture = _reductionChain[i];
-                if (texture != null)
-                {
-                    texture.Release();
-                    DestroyOwned(texture);
-                }
+                ReleaseRenderTexture(ref texture);
             }
 
             _reductionChain.Clear();
@@ -288,6 +285,11 @@ namespace SwipeClean.Cleaning
             if (texture == null)
             {
                 return;
+            }
+
+            if (RenderTexture.active == texture)
+            {
+                RenderTexture.active = null;
             }
 
             texture.Release();

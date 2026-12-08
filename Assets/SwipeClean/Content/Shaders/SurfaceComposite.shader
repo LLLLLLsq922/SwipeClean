@@ -19,19 +19,21 @@ Shader "Hidden/SwipeClean/SurfaceComposite"
             fixed4 frag(v2f_img input) : SV_Target
             {
                 float2 uv = input.uv;
-                float4 state = tex2D(_MainTex, uv);
+                float oilMass = tex2D(_MainTex, uv).r;
+                float2 centered = uv - 0.5;
+                float vignette = 1.0 - 0.30 * dot(centered, centered);
+                float3 glass = lerp(float3(0.055, 0.14, 0.20), float3(0.25, 0.49, 0.57), uv.y) * vignette;
 
-                float vignette = 1.0 - 0.15 * dot(uv - 0.5, uv - 0.5);
-                float3 baseColor = lerp(float3(0.72, 0.88, 0.91), float3(0.91, 0.96, 0.94), uv.y);
-                baseColor *= vignette;
+                // The oil scatters the light across a wider band than the clean glass.
+                float lightDistance = abs(uv.x + uv.y * 0.51 - 0.74);
+                float windowReflection = (1.0 - smoothstep(0.03, 0.30, lightDistance)) * 0.09;
+                float reflectionEdge = (1.0 - smoothstep(0.003, 0.014, abs(lightDistance - 0.055))) * 0.045;
+                glass += (windowReflection + reflectionEdge) * float3(0.75, 0.92, 1.0);
 
-                float highlight = smoothstep(0.035, 0.0, abs(uv.x + uv.y * 0.35 - 0.56));
-                baseColor += highlight * 0.08;
-
-                float3 stainColor = lerp(float3(0.23, 0.11, 0.055), float3(0.48, 0.25, 0.08), uv.y);
-                float stainAlpha = saturate(state.r * 0.88);
-                float3 color = lerp(baseColor, stainColor, stainAlpha);
-                color += state.b * 0.025;
+                float sheen = 1.0 - smoothstep(0.04, 0.32, lightDistance);
+                float3 oilHaze = lerp(float3(0.38, 0.41, 0.45), float3(0.74, 0.66, 0.53), sheen);
+                float oilOpacity = smoothstep(0.0, 0.70, oilMass);
+                float3 color = lerp(glass, oilHaze, oilOpacity * 0.84);
                 return fixed4(saturate(color), 1.0);
             }
             ENDHLSL
