@@ -6,12 +6,14 @@ namespace SwipeClean.UI
     {
         private ClothGraphic _contact;
         private AudioSource _source;
-        private AudioClip _clip;
+        private AudioClip _clothClip;
+        private AudioClip _airClip;
+        private bool _air;
         private float _lastMovement;
         private float _targetVolume;
         private float _targetPitch;
 
-        public void Initialize(ClothGraphic contact)
+        public void Initialize(ClothGraphic contact, bool allowAir)
         {
             _contact = contact;
             _source = gameObject.AddComponent<AudioSource>();
@@ -19,23 +21,35 @@ namespace SwipeClean.UI
             _source.loop = true;
             _source.spatialBlend = 0f;
             _source.volume = 0f;
-            _clip = CreateFrictionClip();
-            _source.clip = _clip;
+            _clothClip = CreateLoopClip(false);
+            _source.clip = _clothClip;
+            if (allowAir)
+            {
+                _airClip = CreateLoopClip(true);
+            }
         }
 
-        public void ShowContact(Vector2 uv, float radiusUv)
+        public void SetAir(bool air)
+        {
+            StopContact(immediate: true);
+            _air = air;
+            _source.clip = air ? _airClip : _clothClip;
+        }
+
+        public void ShowContact(Vector2 uv, float radiusUv, Vector2 direction = default)
         {
             var rect = _contact.rectTransform;
             rect.anchorMin = rect.anchorMax = uv;
             var surface = (RectTransform)rect.parent;
             rect.sizeDelta = surface.rect.size * (radiusUv * 2f);
+            _contact.SetAir(_air, direction);
             _contact.enabled = true;
         }
 
         public void Rub(float speed01)
         {
             _lastMovement = Time.unscaledTime;
-            _targetVolume = Mathf.Lerp(0.12f, 0.30f, speed01);
+            _targetVolume = _air ? 0.20f : Mathf.Lerp(0.12f, 0.30f, speed01);
             _targetPitch = Mathf.Lerp(0.80f, 1.23f, speed01);
             if (!_source.isPlaying)
             {
@@ -85,13 +99,17 @@ namespace SwipeClean.UI
 
         private void OnDestroy()
         {
-            if (_clip != null)
+            if (_clothClip != null)
             {
-                Destroy(_clip);
+                Destroy(_clothClip);
+            }
+            if (_airClip != null)
+            {
+                Destroy(_airClip);
             }
         }
 
-        private static AudioClip CreateFrictionClip()
+        private static AudioClip CreateLoopClip(bool air)
         {
             const int sampleRate = 22050;
             const int clipLength = sampleRate * 2;
@@ -105,7 +123,7 @@ namespace SwipeClean.UI
                 fast += (white - fast) * 0.23f;
                 slow += (white - slow) * 0.028f;
                 var rhythm = 0.73f + 0.27f * Mathf.Cos(i * (Mathf.PI * 8f / sampleRate));
-                noise[i] = (fast - slow) * rhythm * 1.45f;
+                noise[i] = air ? (white - fast) * 0.20f + fast * 0.44f : (fast - slow) * rhythm * 1.45f;
             }
 
             var samples = new float[clipLength];
@@ -115,7 +133,7 @@ namespace SwipeClean.UI
                 samples[i] = Mathf.Lerp(noise[clipLength + i], samples[i], i / (float)(overlap - 1));
             }
 
-            var clip = AudioClip.Create("Microfiber on glass", clipLength, 1, sampleRate, false);
+            var clip = AudioClip.Create(air ? "Air blower" : "Microfiber on glass", clipLength, 1, sampleRate, false);
             clip.SetData(samples, 0);
             return clip;
         }

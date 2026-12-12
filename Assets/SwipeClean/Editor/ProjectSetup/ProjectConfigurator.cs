@@ -96,9 +96,9 @@ namespace SwipeClean.Editor.ProjectSetup
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-            PlayerSettings.Android.bundleVersionCode = 6;
+            PlayerSettings.Android.bundleVersionCode = 9;
             PlayerSettings.iOS.buildNumber = "3";
-            PlayerSettings.bundleVersion = "0.1.5";
+            PlayerSettings.bundleVersion = "0.1.8";
         }
 
         private static void ConfigureRenderPipeline()

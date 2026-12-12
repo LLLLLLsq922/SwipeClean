@@ -8,10 +8,23 @@ namespace SwipeClean.UI
     internal sealed class ClothGraphic : MaskableGraphic
     {
         private bool _showFootprint;
+        private bool _showAir;
+        private Vector2 _airDirection = Vector2.right;
 
         public void ShowFootprint()
         {
             _showFootprint = true;
+            SetVerticesDirty();
+        }
+
+        public void SetAir(bool air, Vector2 direction)
+        {
+            if (_showAir == air && _airDirection == direction)
+            {
+                return;
+            }
+            _showAir = air;
+            _airDirection = direction;
             SetVerticesDirty();
         }
 
@@ -31,8 +44,20 @@ namespace SwipeClean.UI
                     Quad(mesh, a, b, b * 0.94f, a * 0.94f, tint);
                 }
 
-                // Offset the cloth silhouette so players can see the glass under their finger.
-                DrawFold(mesh, new Vector2(0.53f, 0.36f), 0.46f);
+                if (_showAir)
+                {
+                    var side = new Vector2(-_airDirection.y, _airDirection.x);
+                    var tail = _airDirection * 0.25f;
+                    var tip = _airDirection * 0.78f;
+                    Quad(mesh, tail - side * 0.045f, tip - side * 0.045f, tip + side * 0.045f, tail + side * 0.045f, tint);
+                    Quad(mesh, tip, tip - _airDirection * 0.21f + side * 0.13f,
+                        tip - _airDirection * 0.13f, tip - _airDirection * 0.21f - side * 0.13f, tint);
+                }
+                else
+                {
+                    // Offset the cloth silhouette so players can see the glass under their finger.
+                    DrawFold(mesh, new Vector2(0.53f, 0.36f), 0.46f);
+                }
                 return;
             }
 

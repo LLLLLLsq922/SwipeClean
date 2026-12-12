@@ -6,9 +6,12 @@ Shader "Hidden/SwipeClean/StainInitialize"
         Pass
         {
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex vert_img
             #pragma fragment frag
             #include "UnityCG.cginc"
+
+            int _StainKind;
 
             float Hash(float2 p)
             {
@@ -27,8 +30,30 @@ Shader "Hidden/SwipeClean/StainInitialize"
                 return lerp(bottom, top, blend.y);
             }
 
-            fixed4 frag(v2f_img input) : SV_Target
+            float DustGrain(uint2 cell)
             {
+                // Hash the grid as integers so mobile floating-point precision cannot erase the grains.
+                uint bits = cell.x * 0x9e3779b9u + cell.y * 0x85ebca6bu;
+                bits ^= bits >> 16;
+                bits *= 0x7feb352du;
+                bits ^= bits >> 15;
+                bits *= 0x846ca68bu;
+                bits ^= bits >> 16;
+                return float(bits & 255u) / 255.0;
+            }
+
+            float4 frag(v2f_img input) : SV_Target
+            {
+                if (_StainKind == 1)
+                {
+                    float2 edgeDistance = min(input.uv, 1.0 - input.uv);
+                    float rim = 1.0 - smoothstep(0.0, 0.18, min(edgeDistance.x, edgeDistance.y));
+                    float cloud = FilmNoise(input.uv * float2(8.0, 13.0));
+                    uint2 grainCell = (uint2)floor(saturate(input.uv) * 315.0);
+                    float grains = smoothstep(0.58, 0.98, DustGrain(grainCell));
+                    return float4(0.07 + 0.14 * cloud + 0.09 * rim + grains * 0.13, 0.0, 0.0, 0.0);
+                }
+
                 // A slanted fingertip impression with an offset ridge core.
                 float2 local = input.uv - float2(0.50, 0.51);
                 float2 finger = float2(dot(local, float2(0.94, 0.342)),
@@ -48,7 +73,7 @@ Shader "Hidden/SwipeClean/StainInitialize"
 
                 float oilMass = film * pressure * (0.15 + 0.15 * patchiness +
                     ridge * lerp(0.10, 0.52, brokenContact));
-                return fixed4(saturate(oilMass), 0.0, 0.0, 0.0);
+                return float4(saturate(oilMass), 0.0, 0.0, 0.0);
             }
             ENDHLSL
         }

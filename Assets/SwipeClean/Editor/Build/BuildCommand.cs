@@ -31,7 +31,7 @@ namespace SwipeClean.Editor.Build
             var output = Path.GetFullPath($"Builds/Android/SwipeClean-{suffix}.apk");
             Directory.CreateDirectory(Path.GetDirectoryName(output) ?? "Builds/Android");
             var options = development
-                ? BuildOptions.Development | BuildOptions.ConnectWithProfiler | BuildOptions.AllowDebugging
+                ? BuildOptions.Development | BuildOptions.AllowDebugging
                 : BuildOptions.None;
             Build(BuildTarget.Android, output, options);
         }

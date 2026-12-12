@@ -173,7 +173,7 @@ namespace SwipeClean.Application
             Add(map, AppState.Settings, AppState.Home);
             Add(map, AppState.LoadingLevel, AppState.Intro, AppState.FatalError);
             Add(map, AppState.Intro, AppState.Playing, AppState.LevelSelect);
-            Add(map, AppState.Playing, AppState.Paused, AppState.Inspecting, AppState.Completed);
+            Add(map, AppState.Playing, AppState.Paused, AppState.Inspecting, AppState.Completed, AppState.LevelSelect);
             Add(map, AppState.Paused, AppState.Playing, AppState.LevelSelect);
             Add(map, AppState.Inspecting, AppState.Playing, AppState.Completed);
             Add(map, AppState.Completed, AppState.Results);

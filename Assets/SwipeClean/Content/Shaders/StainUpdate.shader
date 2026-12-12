@@ -42,6 +42,43 @@ Shader "Hidden/SwipeClean/StainUpdate"
             }
             ENDHLSL
         }
+
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float4 _AirBrush;
+            float4 _AirStep;
+
+            bool OnGlass(float2 uv)
+            {
+                return all(uv >= 0.0) && all(uv <= 1.0);
+            }
+
+            float Transfer(float2 source, float mass, float targetMass)
+            {
+                float cone = 1.0 - smoothstep(_AirBrush.z * _AirStep.z, _AirBrush.z, distance(source, _AirBrush.xy));
+                return min(mass * cone * _AirBrush.w, 1.0 - targetMass);
+            }
+
+            float4 frag(v2f_img input) : SV_Target
+            {
+                float2 uv = input.uv;
+                float4 state = tex2D(_MainTex, uv);
+                float2 next = uv + _AirStep.xy;
+                float2 previous = uv - _AirStep.xy;
+                float target = OnGlass(next) ? tex2D(_MainTex, next).r : 0.0;
+                float arriving = OnGlass(previous) ? Transfer(previous, tex2D(_MainTex, previous).r, state.r) : 0.0;
+                state.r = saturate(state.r - Transfer(uv, state.r, target) + arriving);
+                return state;
+            }
+            ENDHLSL
+        }
     }
 }
 

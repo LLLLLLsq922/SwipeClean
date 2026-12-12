@@ -53,6 +53,7 @@ namespace SwipeClean.Levels
             if (isPaused && State == LevelSessionState.Running)
             {
                 _pausedAt = _nowSeconds();
+                _objectiveEvaluator.RequireFreshSamples();
                 State = LevelSessionState.Paused;
             }
             else if (!isPaused && State == LevelSessionState.Paused)

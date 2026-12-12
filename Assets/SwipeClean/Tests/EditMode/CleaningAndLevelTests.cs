@@ -75,6 +75,46 @@ namespace SwipeClean.Tests.EditMode
             Assert.That(session.State, Is.EqualTo(LevelSessionState.Completed));
         }
 
+        [Test]
+        public void PrototypeObjectives_UseTheSpecifiedThresholds()
+        {
+            var fingerprint = PrototypeLevel.Fingerprint.CreateObjective();
+            Assert.That(fingerprint.Evaluate(0.89f), Is.EqualTo(ObjectiveSignal.InspectSuggested));
+            Assert.That(fingerprint.Evaluate(0.89f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(fingerprint.Evaluate(0.90f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(fingerprint.Evaluate(0.90f), Is.EqualTo(ObjectiveSignal.Completed));
+
+            var dust = PrototypeLevel.Dust.CreateObjective();
+            Assert.That(dust.Evaluate(0.86f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(dust.Evaluate(0.87f), Is.EqualTo(ObjectiveSignal.InspectSuggested));
+            Assert.That(dust.Evaluate(0.91f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(dust.Evaluate(0.91f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(dust.Evaluate(0.92f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(dust.Evaluate(0.92f), Is.EqualTo(ObjectiveSignal.Completed));
+        }
+
+        [Test]
+        public void Session_PauseStopsClockAndRequiresTwoFreshSamples()
+        {
+            var now = 100d;
+            var duration = -1d;
+            using var session = new LevelSession(PrototypeLevel.Fingerprint.Id, () => now,
+                PrototypeLevel.Fingerprint.CreateObjective());
+            session.Completed += result => duration = result.DurationSeconds;
+            session.Start();
+            now = 104d;
+            session.RecordCleanliness(0.90f);
+            session.SetPaused(true);
+            now = 120d;
+            Assert.That(session.RecordCleanliness(1f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(session.Cleanliness01, Is.EqualTo(0.90f));
+            session.SetPaused(false);
+            now = 123d;
+            Assert.That(session.RecordCleanliness(0.90f), Is.EqualTo(ObjectiveSignal.None));
+            Assert.That(session.RecordCleanliness(0.90f), Is.EqualTo(ObjectiveSignal.Completed));
+            Assert.That(duration, Is.EqualTo(7d));
+        }
+
         private static BrushCommand Command(uint sequence) => new BrushCommand(0, BrushOperation.Clean,
             Vector2.one * 0.5f, Vector2.right, 0.05f, 0.7f, 1f, 0f, 0f, 1f / 60f, sequence);
     }

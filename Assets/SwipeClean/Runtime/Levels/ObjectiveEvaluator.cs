@@ -66,6 +66,8 @@ namespace SwipeClean.Levels
             _completed = false;
         }
 
+        public void RequireFreshSamples() => _consecutivePasses = 0;
+
         private static float Clamp01(float value) => value < 0f ? 0f : value > 1f ? 1f : value;
     }
 }

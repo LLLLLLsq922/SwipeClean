@@ -19,6 +19,8 @@ namespace SwipeClean.UI
     {
         private static PrototypeFlowController _instance;
         private const string ReducedMotionKey = "SwipeClean.ReducedMotion";
+        private const float AirRadius = 0.27f;
+        private const float AirPulseInterval = 0.045f;
 
         private readonly ClothWipeProfile _cloth = ClothWipeProfile.TutorialOil;
         private readonly PrototypeHaptics _haptics = new PrototypeHaptics();
@@ -42,6 +44,19 @@ namespace SwipeClean.UI
         private CompletionPolish _polish;
         private LevelComparison _comparison;
         private LevelSession _session;
+        private PrototypeLevel _level;
+        private RectTransform _residueMarker;
+        private Button _clothButton;
+        private Button _airButton;
+        private bool _airSelected;
+        private bool _dustUnlocked;
+        private Vector2 _airDirection;
+        private double _nextAirPulse;
+        private double _lastAirInput;
+        private double _lastHintRefresh;
+        private double _nextDebugRefresh;
+        private double _levelRequestedAt;
+        private double _readyMilliseconds;
         private bool _focused = true;
         private bool _appPaused;
         private bool _reducedMotion;
@@ -92,11 +107,36 @@ namespace SwipeClean.UI
                 _smoothedFps = Mathf.Lerp(_smoothedFps, 1f / unscaledDelta, 0.08f);
             }
 
+            if (_session?.State == LevelSessionState.Running && _airSelected && _hasSurfacePoint && InForeground)
+            {
+                PulseAir(Time.realtimeSinceStartupAsDouble);
+            }
+
             if (_debugText != null && _cleaningSurface != null)
             {
-                _debugText.text = $"DEV  FPS {_smoothedFps:0}  Queue {_cleaningSurface.PendingCommandCount}";
+                var now = Time.realtimeSinceStartupAsDouble;
+                if (_readyMilliseconds < 0d && _cleaningSurface.IsCoverageReady)
+                {
+                    _readyMilliseconds = (now - _levelRequestedAt) * 1000d;
+                    Debug.Log($"[SwipeClean M1] Ready {_level.Id} {_readyMilliseconds:0.0} ms | " +
+                              $"{SystemInfo.deviceModel} | {SystemInfo.operatingSystem} | " +
+                              $"{SystemInfo.graphicsDeviceType} | {SystemInfo.graphicsDeviceName}");
+                }
+
+                if (now >= _nextDebugRefresh)
+                {
+                    _nextDebugRefresh = now + 0.25d;
+                    _debugText.text = $"{SystemInfo.graphicsDeviceType} · {_smoothedFps:0} FPS   " +
+                                      $"Queue {_cleaningSurface.PendingCommandCount}/{_cleaningSurface.PeakQueueDepth} " +
+                                      $"Drop {_cleaningSurface.DroppedCommandCount}\n" +
+                                      $"Input→submit {FormatTiming(_cleaningSurface.LastInputToSubmitMilliseconds)}   " +
+                                      $"Coverage {(_cleaningSurface.UsesSynchronousCoverage ? "sync" : "async")} " +
+                                      $"{FormatTiming(_cleaningSurface.LastReadbackMilliseconds)}";
+                }
             }
         }
+
+        private static string FormatTiming(double milliseconds) => milliseconds < 0d ? "—" : $"{milliseconds:0.0} ms";
 
         private void CreateCanvas()
         {
@@ -140,11 +180,16 @@ namespace SwipeClean.UI
 
             var button = AddButton(_screenRoot.transform, "开始清洁", new Vector2(0.2f, 0.30f), new Vector2(0.8f, 0.40f));
             button.onClick.AddListener(StartFirstLevel);
-            AddText(_screenRoot.transform, "M1 PLAYABLE PROTOTYPE", 23, FontStyle.Bold, TextAnchor.MiddleCenter,
-                new Color(0.38f, 0.55f, 0.58f), new Vector2(0.1f, 0.08f), new Vector2(0.9f, 0.14f));
+            if (_dustUnlocked)
+            {
+                AddButton(_screenRoot.transform, "第 2 关 · 满屏薄灰", new Vector2(0.2f, 0.18f), new Vector2(0.8f, 0.27f), 30, false)
+                    .onClick.AddListener(() => StartLevel(PrototypeLevel.Dust));
+            }
         }
 
-        private void StartFirstLevel()
+        private void StartFirstLevel() => StartLevel(PrototypeLevel.Fingerprint);
+
+        private void StartLevel(PrototypeLevel level)
         {
             var state = GameBootstrap.Current.StateMachine;
             if (state.Current == AppState.Home)
@@ -156,7 +201,13 @@ namespace SwipeClean.UI
             {
                 state.TryTransition(AppState.LoadingLevel);
             }
+            else
+            {
+                return;
+            }
 
+            _levelRequestedAt = Time.realtimeSinceStartupAsDouble;
+            _level = level;
             if (!BuildGameplayScreen())
             {
                 state.TryTransition(AppState.FatalError);
@@ -167,6 +218,10 @@ namespace SwipeClean.UI
 
             state.TryTransition(AppState.Intro);
             state.TryTransition(AppState.Playing);
+            if (!InForeground)
+            {
+                Pause();
+            }
         }
 
         private bool BuildGameplayScreen()
@@ -174,9 +229,14 @@ namespace SwipeClean.UI
             DisposeLevelRuntime();
             RebuildScreen("Gameplay");
             ClearComparison();
+            var hasAir = _level == PrototypeLevel.Dust;
+            _airSelected = false;
+            _lastHintRefresh = 0d;
+            _readyMilliseconds = -1d;
+            _nextDebugRefresh = 0d;
             AddPanel(_screenRoot.transform, "Background", new Color(0.035f, 0.05f, 0.075f, 1f), Vector2.zero, Vector2.one);
 
-            AddText(_screenRoot.transform, "第 1 关  ·  擦亮玻璃", 40, FontStyle.Bold, TextAnchor.MiddleLeft,
+            AddText(_screenRoot.transform, _level.Title, 40, FontStyle.Bold, TextAnchor.MiddleLeft,
                 Color.white, new Vector2(0.07f, 0.90f), new Vector2(0.72f, 0.97f));
             _pauseButton = AddButton(_screenRoot.transform, "暂停", new Vector2(0.76f, 0.905f), new Vector2(0.94f, 0.965f), 28);
             _pauseButton.onClick.AddListener(Pause);
@@ -191,7 +251,7 @@ namespace SwipeClean.UI
             fillRect.offsetMin = Vector2.zero;
             fillRect.offsetMax = Vector2.zero;
 
-            _progressText = AddText(_screenRoot.transform, "清洁度 0%", 29, FontStyle.Bold, TextAnchor.MiddleCenter,
+            _progressText = AddText(_screenRoot.transform, ProgressLabel(0f), 29, FontStyle.Bold, TextAnchor.MiddleCenter,
                 new Color(0.78f, 0.96f, 0.90f), new Vector2(0.1f, 0.785f), new Vector2(0.9f, 0.835f));
 
             var frame = AddPanel(_screenRoot.transform, "SurfaceFrame", new Color(0.11f, 0.15f, 0.18f, 1f),
@@ -209,7 +269,7 @@ namespace SwipeClean.UI
             surfaceObject.AddComponent<RectMask2D>();
 
             _cleaningSurface = gameObject.AddComponent<GpuCleaningSurface>();
-            if (!_cleaningSurface.Initialize(512))
+            if (!_cleaningSurface.Initialize(512, hasAir ? SurfaceStain.Dust : SurfaceStain.Fingerprint))
             {
                 return false;
             }
@@ -223,20 +283,34 @@ namespace SwipeClean.UI
             contact.ShowFootprint();
             contact.enabled = false;
             _clothFeedback = _screenRoot.AddComponent<ClothFeedback>();
-            _clothFeedback.Initialize(contact);
+            _clothFeedback.Initialize(contact, hasAir);
 
-            _levelHint = AddText(_screenRoot.transform, "滑动手指，擦掉玻璃上的指纹", 30, FontStyle.Normal, TextAnchor.MiddleCenter,
+            _levelHint = AddText(_screenRoot.transform, _level.Hint, 30, FontStyle.Normal, TextAnchor.MiddleCenter,
                 new Color(0.72f, 0.79f, 0.83f), new Vector2(0.08f, 0.10f), new Vector2(0.92f, 0.16f));
-            var toolTray = AddPanel(_screenRoot.transform, "ClothTool", new Color(0.09f, 0.16f, 0.19f),
+            if (hasAir)
+            {
+                _clothButton = AddButton(_screenRoot.transform, "干布", new Vector2(0.15f, 0.043f), new Vector2(0.47f, 0.095f), 27, false);
+                _airButton = AddButton(_screenRoot.transform, "气吹", new Vector2(0.53f, 0.043f), new Vector2(0.85f, 0.095f), 27, false);
+                _clothButton.onClick.AddListener(() => SelectAir(false));
+                _airButton.onClick.AddListener(() => SelectAir(true));
+                _clothButton.interactable = false;
+            }
+            else
+            {
+                var toolTray = AddPanel(_screenRoot.transform, "ClothTool", new Color(0.09f, 0.16f, 0.19f),
                 new Vector2(0.22f, 0.029f), new Vector2(0.78f, 0.092f));
-            toolTray.GetComponent<Image>().raycastTarget = false;
-            AddClothGraphic(toolTray.transform, "ClothIcon", new Vector2(0.042f, 0.15f), new Vector2(0.20f, 0.85f));
-            AddText(toolTray.transform, "超细纤维布 · 干", 28, FontStyle.Bold, TextAnchor.MiddleLeft,
-                new Color(0.65f, 0.97f, 0.89f), new Vector2(0.24f, 0f), new Vector2(0.96f, 1f));
-            _debugText = AddText(_screenRoot.transform, string.Empty, 18, FontStyle.Normal, TextAnchor.MiddleLeft,
-                new Color(0.38f, 0.55f, 0.58f), new Vector2(0.02f, 0.005f), new Vector2(0.6f, 0.035f));
+                toolTray.GetComponent<Image>().raycastTarget = false;
+                AddClothGraphic(toolTray.transform, "ClothIcon", new Vector2(0.042f, 0.15f), new Vector2(0.20f, 0.85f));
+                AddText(toolTray.transform, "超细纤维布 · 干", 28, FontStyle.Bold, TextAnchor.MiddleLeft,
+                    new Color(0.65f, 0.97f, 0.89f), new Vector2(0.24f, 0f), new Vector2(0.96f, 1f));
+            }
+            if (Debug.isDebugBuild || UnityEngine.Application.isEditor)
+            {
+                _debugText = AddText(_screenRoot.transform, string.Empty, 18, FontStyle.Normal, TextAnchor.MiddleLeft,
+                    new Color(0.57f, 0.72f, 0.75f), new Vector2(0.045f, 0.002f), new Vector2(0.95f, 0.04f));
+            }
 
-            _session = new LevelSession("level_01", () => Time.realtimeSinceStartupAsDouble);
+            _session = new LevelSession(_level.Id, () => Time.realtimeSinceStartupAsDouble, _level.CreateObjective());
             _session.CleanlinessChanged += OnCleanlinessChanged;
             _session.Completed += OnLevelCompleted;
             _session.Start();
@@ -247,6 +321,23 @@ namespace SwipeClean.UI
             return true;
         }
 
+        private string ProgressLabel(float value) => $"清洁度 {Mathf.FloorToInt(value * 100f + 0.0001f)}% / 目标 {_level.CompletionThreshold:P0}";
+
+        private void SelectAir(bool air)
+        {
+            if (_session?.State != LevelSessionState.Running || _airSelected == air)
+            {
+                return;
+            }
+
+            StopWipe();
+            _cleaningSurface.CancelQueuedStrokes();
+            _airSelected = air;
+            _clothFeedback.SetAir(air);
+            _clothButton.interactable = air;
+            _airButton.interactable = !air;
+        }
+
         private void OnRawPointerSample(RawPointerSample sample)
         {
             if (sample.Phase == PointerPhase.Cancelled)
@@ -255,13 +346,13 @@ namespace SwipeClean.UI
                 return;
             }
 
-            if (_session == null || _session.State != LevelSessionState.Running ||
-                _cleaningSurface == null || !_cleaningSurface.IsCoverageReady)
+            if (!InForeground || _session?.State != LevelSessionState.Running || _cleaningSurface == null)
             {
                 return;
             }
 
             var insideSurface = TryProjectToSurface(sample.ScreenPositionPx, out var uv);
+            var receivedAt = Time.realtimeSinceStartupAsDouble;
             if (sample.Phase == PointerPhase.Began)
             {
                 if (!_pointerTracker.TryAccept(sample, !insideSurface))
@@ -272,9 +363,17 @@ namespace SwipeClean.UI
                 _previousUv = uv;
                 _previousTime = sample.TimeSeconds;
                 _hasSurfacePoint = true;
+                if (_airSelected)
+                {
+                    _airDirection = NearestEdgeDirection(uv);
+                    _nextAirPulse = _lastAirInput = receivedAt;
+                    PulseAir(receivedAt);
+                    return;
+                }
+
                 _kinematics.Begin(sample.TimeSeconds);
                 var brush = _cloth.Resolve(0f, 0f);
-                if (EnqueueStamp(uv, Vector2.zero, brush, 1f / 60f))
+                if (EnqueueStamp(uv, Vector2.zero, brush, 1f / 60f, receivedAt))
                 {
                     _haptics.TryWipe(Time.realtimeSinceStartupAsDouble);
                 }
@@ -298,6 +397,32 @@ namespace SwipeClean.UI
                 return;
             }
 
+            if (_airSelected)
+            {
+                var direction = uv - _previousUv;
+                if (_hasSurfacePoint && direction.sqrMagnitude > 0.000016f)
+                {
+                    _airDirection = direction.normalized;
+                }
+                else if (!_hasSurfacePoint)
+                {
+                    _airDirection = NearestEdgeDirection(uv);
+                }
+                _lastAirInput = receivedAt;
+                _previousUv = uv;
+                _previousTime = sample.TimeSeconds;
+                _hasSurfacePoint = !ended;
+                if (ended)
+                {
+                    _clothFeedback.StopContact();
+                }
+                else
+                {
+                    _clothFeedback.ShowContact(uv, AirRadius, _airDirection);
+                }
+                return;
+            }
+
             var previousUv = _hasSurfacePoint ? _previousUv : uv;
             // Resolve motion once per raw event so spatial interpolation does not change its speed.
             var motion = _kinematics.Evaluate(previousUv, uv, _previousTime, sample.TimeSeconds, false, ended);
@@ -306,11 +431,15 @@ namespace SwipeClean.UI
             var count = _interpolator.Append(previousUv, uv, _cloth.MinimumRadiusUv, _interpolatedPoints);
             if (count > 0)
             {
-                var totalDelta = Mathf.Clamp((float)(sample.TimeSeconds - _previousTime), 0f, 1f / 15f);
+                var totalDelta = Mathf.Clamp((float)(sample.TimeSeconds - _previousTime), 1f / 240f, 1f / 15f);
+                var stampDelta = totalDelta / count;
+                var segmentStart = previousUv;
                 var applied = false;
-                foreach (var point in _interpolatedPoints)
+                foreach (var segmentEnd in _interpolatedPoints)
                 {
-                    applied |= EnqueueStamp(point, motion.DeltaUv, resolvedBrush, Mathf.Max(totalDelta / count, 1f / 240f));
+                    var center = (segmentStart + segmentEnd) * 0.5f;
+                    applied |= EnqueueStamp(center, motion.DeltaUv, resolvedBrush, stampDelta, receivedAt);
+                    segmentStart = segmentEnd;
                 }
                 if (applied && !ended)
                 {
@@ -320,7 +449,7 @@ namespace SwipeClean.UI
             }
             else if (!_hasSurfacePoint && !ended)
             {
-                EnqueueStamp(uv, Vector2.zero, resolvedBrush, 1f / 60f);
+                EnqueueStamp(uv, Vector2.zero, resolvedBrush, 1f / 60f, receivedAt);
             }
 
             _previousUv = uv;
@@ -337,11 +466,37 @@ namespace SwipeClean.UI
         }
 
         private bool EnqueueStamp(Vector2 uv, Vector2 direction, (float RadiusUv, float StrengthPerSecond) brush,
-            float deltaTime)
+            float deltaTime, double receivedAt)
         {
+            var strength = _level == PrototypeLevel.Dust ? brush.StrengthPerSecond * 1.4f : brush.StrengthPerSecond;
             var command = new BrushCommand(0, BrushOperation.Clean, uv, direction, brush.RadiusUv, 0.72f,
-                brush.StrengthPerSecond, 0f, 0f, deltaTime, ++_sequence);
-            return _cleaningSurface.Enqueue(command);
+                strength, 0f, 0f, deltaTime, ++_sequence);
+            return _cleaningSurface.Enqueue(command, receivedAt);
+        }
+
+        private void PulseAir(double now)
+        {
+            if (now < _nextAirPulse)
+            {
+                return;
+            }
+
+            // Keep a real-time cadence while limiting recovery after a long frame to one pulse per frame.
+            _nextAirPulse = System.Math.Max(_nextAirPulse + AirPulseInterval, now);
+            var push = new BrushCommand(0, BrushOperation.Push, _previousUv, _airDirection, AirRadius,
+                0.54f, 20f, 0f, 0f, AirPulseInterval, ++_sequence);
+            _cleaningSurface.Enqueue(push, _lastAirInput);
+            _lastAirInput = -1d;
+            _clothFeedback.ShowContact(_previousUv, AirRadius, _airDirection);
+            _clothFeedback.Rub(0.42f);
+        }
+
+        private static Vector2 NearestEdgeDirection(Vector2 uv)
+        {
+            var nearestX = Mathf.Min(uv.x, 1f - uv.x);
+            var nearestY = Mathf.Min(uv.y, 1f - uv.y);
+            return nearestX <= nearestY ? (uv.x < 0.5f ? Vector2.left : Vector2.right) :
+                (uv.y < 0.5f ? Vector2.down : Vector2.up);
         }
 
         private void StopWipe()
@@ -365,13 +520,14 @@ namespace SwipeClean.UI
 
         private void RefreshForegroundState()
         {
-            _haptics.SetActive(InForeground &&
-                (_session?.State == LevelSessionState.Running || _session?.State == LevelSessionState.Completed));
             if (!InForeground)
             {
-                StopWipe();
+                Pause();
                 _polish?.StopChime();
             }
+
+            _haptics.SetActive(InForeground &&
+                (_session?.State == LevelSessionState.Running || _session?.State == LevelSessionState.Completed));
         }
 
         private bool TryProjectToSurface(Vector2 screenPosition, out Vector2 uv)
@@ -388,7 +544,45 @@ namespace SwipeClean.UI
             return uv.x >= 0f && uv.x <= 1f && uv.y >= 0f && uv.y <= 1f;
         }
 
-        private void OnCoverageSampled(float cleanliness01) => _session?.RecordCleanliness(cleanliness01);
+        private void OnCoverageSampled(float cleanliness01)
+        {
+            if (_session?.State != LevelSessionState.Running)
+            {
+                return;
+            }
+            var signal = _session.RecordCleanliness(cleanliness01);
+            if (_session.State != LevelSessionState.Running)
+            {
+                return;
+            }
+
+            if (cleanliness01 >= _level.CompletionThreshold)
+            {
+                _cleaningSurface.RequestConfirmation();
+            }
+
+            if (signal == ObjectiveSignal.InspectSuggested)
+            {
+                _levelHint.text = _level == PrototypeLevel.Dust ? "边角还可能有残灰，按高亮区域检查" : "再擦一遍还留有指纹的地方";
+                if (_level == PrototypeLevel.Dust)
+                {
+                    var marker = AddPanel(_surfaceRect, "ResidualDustHint", new Color(0.86f, 0.79f, 0.38f, 0.20f),
+                        Vector2.zero, Vector2.zero);
+                    marker.GetComponent<Image>().raycastTarget = false;
+                    _residueMarker = marker.GetComponent<RectTransform>();
+                    marker.transform.SetAsFirstSibling();
+                }
+            }
+
+            var now = Time.realtimeSinceStartupAsDouble;
+            if (_residueMarker != null && now >= _lastHintRefresh + 0.75d)
+            {
+                _lastHintRefresh = now;
+                var center = _cleaningSurface.FindDensestRegion();
+                _residueMarker.anchorMin = center - Vector2.one * 0.125f;
+                _residueMarker.anchorMax = center + Vector2.one * 0.125f;
+            }
+        }
 
         private void OnCleanlinessChanged(float cleanliness01)
         {
@@ -401,7 +595,7 @@ namespace SwipeClean.UI
 
             if (_progressText != null)
             {
-                _progressText.text = $"清洁度 {Mathf.FloorToInt(cleanliness01 * 100f)}%";
+                _progressText.text = ProgressLabel(cleanliness01);
             }
         }
 
@@ -411,7 +605,22 @@ namespace SwipeClean.UI
             _inputDriver.enabled = false;
             _cleaningSurface.enabled = false;
             _pauseButton.interactable = false;
+            if (_residueMarker != null)
+            {
+                _residueMarker.gameObject.SetActive(false);
+            }
             _levelHint.text = "擦拭完成";
+            if (_level == PrototypeLevel.Fingerprint)
+            {
+                _dustUnlocked = true;
+            }
+            if (_debugText != null)
+            {
+                Debug.Log($"[SwipeClean M1] Complete {_level.Id} | {result.DurationSeconds:0.0}s | " +
+                          $"input→submit {FormatTiming(_cleaningSurface.LastInputToSubmitMilliseconds)} | " +
+                          $"coverage {FormatTiming(_cleaningSurface.LastReadbackMilliseconds)} | " +
+                          $"peak queue {_cleaningSurface.PeakQueueDepth}, dropped {_cleaningSurface.DroppedCommandCount}");
+            }
             _comparison.CaptureAfter(_cleaningSurface.OutputTexture);
             GameBootstrap.Current.StateMachine.TryTransition(AppState.Completed);
             StartCoroutine(PlayCompletion(result));
@@ -479,8 +688,15 @@ namespace SwipeClean.UI
                 33, FontStyle.Normal, TextAnchor.MiddleCenter, Color.white,
                 new Vector2(0.09f, 0.27f), new Vector2(0.91f, 0.39f));
 
-            var replay = AddButton(_screenRoot.transform, "再擦一次", new Vector2(0.18f, 0.16f), new Vector2(0.82f, 0.24f));
-            replay.onClick.AddListener(StartFirstLevel);
+            var finishedLevel = _level;
+            if (finishedLevel == PrototypeLevel.Fingerprint)
+            {
+                AddButton(_screenRoot.transform, "下一关", new Vector2(0.18f, 0.16f), new Vector2(0.49f, 0.24f), 29)
+                    .onClick.AddListener(() => StartLevel(PrototypeLevel.Dust));
+            }
+            var left = finishedLevel == PrototypeLevel.Fingerprint ? 0.51f : 0.18f;
+            var replay = AddButton(_screenRoot.transform, "再擦一次", new Vector2(left, 0.16f), new Vector2(0.82f, 0.24f), 29, false);
+            replay.onClick.AddListener(() => StartLevel(finishedLevel));
             var home = AddButton(_screenRoot.transform, "返回首页", new Vector2(0.18f, 0.065f), new Vector2(0.82f, 0.14f), 30, false);
             home.onClick.AddListener(ReturnHomeFromResults);
         }
@@ -509,10 +725,14 @@ namespace SwipeClean.UI
                 return;
             }
 
-            GameBootstrap.Current.StateMachine.TryTransition(AppState.Paused);
+            if (!GameBootstrap.Current.StateMachine.TryTransition(AppState.Paused).Success)
+            {
+                return;
+            }
+
+            _session.SetPaused(true);
             StopWipe();
             _haptics.SetActive(false);
-            _session.SetPaused(true);
             _inputDriver.enabled = false;
             _cleaningSurface.enabled = false;
             Time.timeScale = 0f;
@@ -548,12 +768,18 @@ namespace SwipeClean.UI
 
         private void Resume(GameObject overlay)
         {
+            if (!InForeground || _session?.State != LevelSessionState.Paused ||
+                !GameBootstrap.Current.StateMachine.TryTransition(AppState.Playing).Success)
+            {
+                return;
+            }
+
             Time.timeScale = 1f;
             _session.SetPaused(false);
             _haptics.SetActive(InForeground);
             _cleaningSurface.enabled = true;
             _inputDriver.enabled = true;
-            GameBootstrap.Current.StateMachine.TryTransition(AppState.Playing);
+            overlay.SetActive(false);
             Destroy(overlay);
         }
 
@@ -614,6 +840,7 @@ namespace SwipeClean.UI
         {
             if (_screenRoot != null)
             {
+                _screenRoot.SetActive(false);
                 Destroy(_screenRoot);
             }
 
@@ -621,6 +848,7 @@ namespace SwipeClean.UI
             _progressFill = null;
             _progressText = null;
             _debugText = null;
+            _residueMarker = null;
             _screenRoot = new GameObject(screenName, typeof(RectTransform));
             _screenRoot.transform.SetParent(_safeRoot, false);
             Stretch(_screenRoot.GetComponent<RectTransform>());
