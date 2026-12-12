@@ -392,7 +392,7 @@ namespace SwipeClean.UI
                 if (!insideSurface || ended)
                 {
                     _hasSurfacePoint = false;
-                    _clothFeedback.StopContact();
+                    _clothFeedback.StopContact(immediate: _airSelected);
                 }
                 return;
             }
@@ -414,7 +414,7 @@ namespace SwipeClean.UI
                 _hasSurfacePoint = !ended;
                 if (ended)
                 {
-                    _clothFeedback.StopContact();
+                    _clothFeedback.StopContact(immediate: true);
                 }
                 else
                 {

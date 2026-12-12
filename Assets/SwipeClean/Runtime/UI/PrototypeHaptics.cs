@@ -95,11 +95,10 @@ namespace SwipeClean.UI
                     using var view = window?.Call<AndroidJavaObject>("getDecorView");
                     using var version = new AndroidJavaClass("android.os.Build$VERSION");
                     var sdk = version.GetStatic<int>("SDK_INT");
-                    const int clockTick = 4;
+                    // Some devices reject the texture tick. Context click uses the system's standard tick.
                     const int contextClick = 6;
                     const int confirm = 16;
-                    var kind = pulse == SystemPulse.Wipe ? clockTick :
-                        pulse == SystemPulse.Finish && sdk >= 30 ? confirm : contextClick;
+                    var kind = pulse == SystemPulse.Finish && sdk >= 30 ? confirm : contextClick;
                     view?.Call<bool>("performHapticFeedback", kind);
                 }
                 catch (AndroidJavaException)
