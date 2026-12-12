@@ -3,6 +3,7 @@ Shader "Hidden/SwipeClean/StainUpdate"
     Properties
     {
         _MainTex ("State", 2D) = "black" {}
+        _BrushStateTex ("Explicit brush state", 2D) = "black" {}
     }
     SubShader
     {
@@ -13,16 +14,22 @@ Shader "Hidden/SwipeClean/StainUpdate"
             #pragma target 3.0
             #pragma vertex vert_img
             #pragma fragment frag
+            #pragma multi_compile_local _ SWIPECLEAN_EXPLICIT_BRUSH_STATE
             #include "UnityCG.cginc"
 
-            sampler2D _MainTex;
+            #ifdef SWIPECLEAN_EXPLICIT_BRUSH_STATE
+            #define BRUSH_STATE_TEXTURE _BrushStateTex
+            #else
+            #define BRUSH_STATE_TEXTURE _MainTex
+            #endif
+            sampler2D BRUSH_STATE_TEXTURE;
             float4 _Stamp0[16];
             float4 _Stamp1[16];
             int _StampCount;
 
             fixed4 frag(v2f_img input) : SV_Target
             {
-                float4 state = tex2D(_MainTex, input.uv);
+                float4 state = tex2D(BRUSH_STATE_TEXTURE, input.uv);
 
                 [loop]
                 for (int index = 0; index < _StampCount; index++)
@@ -49,9 +56,15 @@ Shader "Hidden/SwipeClean/StainUpdate"
             #pragma target 3.0
             #pragma vertex vert_img
             #pragma fragment frag
+            #pragma multi_compile_local _ SWIPECLEAN_EXPLICIT_BRUSH_STATE
             #include "UnityCG.cginc"
 
-            sampler2D _MainTex;
+            #ifdef SWIPECLEAN_EXPLICIT_BRUSH_STATE
+            #define BRUSH_STATE_TEXTURE _BrushStateTex
+            #else
+            #define BRUSH_STATE_TEXTURE _MainTex
+            #endif
+            sampler2D BRUSH_STATE_TEXTURE;
             float4 _AirBrush;
             float4 _AirStep;
 
@@ -69,11 +82,11 @@ Shader "Hidden/SwipeClean/StainUpdate"
             float4 frag(v2f_img input) : SV_Target
             {
                 float2 uv = input.uv;
-                float4 state = tex2D(_MainTex, uv);
+                float4 state = tex2D(BRUSH_STATE_TEXTURE, uv);
                 float2 next = uv + _AirStep.xy;
                 float2 previous = uv - _AirStep.xy;
-                float target = OnGlass(next) ? tex2D(_MainTex, next).r : 0.0;
-                float arriving = OnGlass(previous) ? Transfer(previous, tex2D(_MainTex, previous).r, state.r) : 0.0;
+                float target = OnGlass(next) ? tex2D(BRUSH_STATE_TEXTURE, next).r : 0.0;
+                float arriving = OnGlass(previous) ? Transfer(previous, tex2D(BRUSH_STATE_TEXTURE, previous).r, state.r) : 0.0;
                 state.r = saturate(state.r - Transfer(uv, state.r, target) + arriving);
                 return state;
             }

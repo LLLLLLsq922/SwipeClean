@@ -22,6 +22,13 @@ namespace SwipeClean.Editor.Build
         [MenuItem("SwipeClean/Build/Android Release")]
         public static void BuildAndroidRelease() => BuildAndroid(false);
 
+        public static void BuildAndroidM1Candidate()
+        {
+            var output = Path.GetFullPath($"Builds/Android/SwipeClean-{PlayerSettings.bundleVersion}-m1.apk");
+            Directory.CreateDirectory(Path.GetDirectoryName(output));
+            Build(BuildTarget.Android, output, BuildOptions.Development);
+        }
+
         [MenuItem("SwipeClean/Build/Android M1 Diagnostics")]
         public static void BuildAndroidM1Diagnostics()
         {

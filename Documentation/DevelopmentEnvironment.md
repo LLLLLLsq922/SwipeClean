@@ -41,7 +41,8 @@ Android 工具链应位于 `Editor/Data/PlaybackEngines/AndroidPlayer` 下。项
 | 文档 | 内容 | 对应里程碑 |
 |---|---|---|
 | [DevelopmentEnvironment.md](DevelopmentEnvironment.md) | 工具链锁定、初始化流程、本地验证顺序 | 全阶段 |
-| [DevelopmentStatus.md](DevelopmentStatus.md) | M0/M1 完成项与验证结果、下一阶段 | 全阶段 |
+| [DevelopmentStatus.md](DevelopmentStatus.md) | M0～M4、E-01～E-12 开发状态，自动化与真机验证进度，候选包索引 | 全阶段 |
+| [M1Acceptance.md](M1Acceptance.md) | 分版本 Android 真机数据、逐帧阈值复测、诊断包用法和手感验收脚本 | M1 |
 | [污渍系统需求文档.md](污渍系统需求文档.md) | 干/湿双相态与 14 子类定义、64 种物质需求、83 条 `REQ-STAIN-###`、20 条非功能需求 | M2 输入 |
 | [污渍系统可行性分析文档.md](污渍系统可行性分析文档.md) | M1 代码能力盘点、技术/性能/内存/跨平台可行性、16 条 `RISK-STAIN-###`、验证计划 | M2 决策 |
 | [污渍系统设计文档.md](污渍系统设计文档.md) | 分类与数据模型、64 张物质卡、相变状态机、效果矩阵与降维、Shader 通道/Pass 改造、12 关编排、10 步迁移路线 | M2/M3 实施 |
@@ -62,6 +63,8 @@ Android 工具链应位于 `Editor/Data/PlaybackEngines/AndroidPlayer` 下。项
 5. iOS 工程导出后在 macOS/Xcode 完成签名与真机构建。
 
 PlayMode 包含 GPU 渲染回归，运行时须保留图形设备。版本化 APK、测试结果和已知构建问题见 [开发状态](DevelopmentStatus.md)。`Builds/`、`TestResults/` 和 `Logs/` 由本机生成。
+
+使用 `BuildAndroidM1Candidate` 生成可覆盖安装的 M1 开发候选包，文件名为 `SwipeClean-<version>-m1.apk`。阈值逐帧采样、回读失败注入和帧率控制使用 `BuildAndroidM1Diagnostics`，它采用独立的应用标识，可与候选包并行安装。两个方法都在 `SwipeClean.Editor.Build.BuildCommand` 下，输出目录为 `Builds/Android/`。诊断参数和验证步骤见 [M1 验收记录](M1Acceptance.md)。
 
 ## 已知一次性人工步骤
 
