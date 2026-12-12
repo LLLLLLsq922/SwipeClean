@@ -41,6 +41,9 @@ namespace SwipeClean.Core
             gameObject.AddComponent<ApplicationLifecycleBridge>();
 
             UnityEngine.Application.targetFrameRate = 60;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            M1DeviceDiagnostics.ApplyLaunchSettings();
+#endif
             QualitySettings.vSyncCount = 0;
             stateMachine.TryTransition(AppState.Home);
             logger.Info("Application services initialized.");

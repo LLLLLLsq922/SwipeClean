@@ -20,7 +20,9 @@ namespace SwipeClean.Cleaning
         private const int MaxCommandsPerFrame = 48;
         private const int MaxPassesPerFrame = 4;
         private const double CoverageIntervalSeconds = 0.125d;
+        private const double FingerprintCoverageIntervalSeconds = 0.025d;
         private const double ConfirmationDelaySeconds = 0.04d;
+        private const int MaxFingerprintReadbacksInFlight = 3;
 
         private readonly BrushCommandQueue _commands = new BrushCommandQueue(256);
         private readonly Vector4[] _stamp0 = new Vector4[MaxStampsPerBatch];
@@ -36,10 +38,29 @@ namespace SwipeClean.Cleaning
         private RenderTexture _composite;
         private double _nextCoverageAt;
         private float _initialMeanMass = -1f;
-        private bool _coveragePending;
+        private int _pendingCoverageRequests;
+        private int _coverageRequestId;
+        private int _lastAppliedCoverageRequestId;
+        private bool _coverageDirty;
         private bool _forceSynchronousCoverage;
         private int _generation;
         private SurfaceStain _stain;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+        private float _diagnosticTarget;
+        private bool _traceThreshold;
+        private bool _injectReadbackFailure;
+        private bool _diagnosticHasWiped;
+        private int _probeGeneration;
+        private int _probeCrossingFrame = int.MaxValue;
+        private int _probeReductionFrame = -1;
+
+        public void ConfigureDiagnostics(float target, bool traceThreshold, bool injectReadbackFailure)
+        {
+            _diagnosticTarget = target;
+            _traceThreshold = traceThreshold;
+            _injectReadbackFailure = injectReadbackFailure;
+        }
+#endif
 
         public RenderTexture OutputTexture => _composite;
         public float Cleanliness01 { get; private set; }
@@ -89,6 +110,12 @@ namespace SwipeClean.Cleaning
             Graphics.Blit(_stateRead, _composite, _compositeMaterial);
 
             _generation++;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            _probeGeneration++;
+            _probeCrossingFrame = int.MaxValue;
+            _probeReductionFrame = -1;
+            _diagnosticHasWiped = false;
+#endif
             _nextCoverageAt = 0d;
             _initialMeanMass = -1f;
             _forceSynchronousCoverage = false;
@@ -124,7 +151,8 @@ namespace SwipeClean.Cleaning
 
         public void RequestConfirmation()
         {
-            _nextCoverageAt = Math.Min(_nextCoverageAt, Time.realtimeSinceStartupAsDouble + ConfirmationDelaySeconds);
+            var delay = _stain == SurfaceStain.Fingerprint ? 0d : ConfirmationDelaySeconds;
+            _nextCoverageAt = Math.Min(_nextCoverageAt, Time.realtimeSinceStartupAsDouble + delay);
         }
 
         private void OnDisable()
@@ -134,7 +162,7 @@ namespace SwipeClean.Cleaning
             {
                 // An in-flight sample from before the pause must not count toward completion after resume.
                 _generation++;
-                _coveragePending = false;
+                _pendingCoverageRequests = 0;
                 _nextCoverageAt = 0d;
             }
         }
@@ -150,14 +178,20 @@ namespace SwipeClean.Cleaning
             {
                 FlushCommands();
             }
-            if (Time.realtimeSinceStartupAsDouble >= _nextCoverageAt)
+            var now = Time.realtimeSinceStartupAsDouble;
+            var sampleFreshFingerprint = _coverageDirty && _stain == SurfaceStain.Fingerprint && !UsesSynchronousCoverage &&
+                                         now >= LastCoverageRequestTimeSeconds + FingerprintCoverageIntervalSeconds;
+            if (now >= _nextCoverageAt || sampleFreshFingerprint)
             {
-                RequestCoverage();
+                RequestCoverage(sampleFreshFingerprint);
             }
         }
 
         private void FlushCommands()
         {
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            var beforeBrush = Time.realtimeSinceStartupAsDouble;
+#endif
             var processed = 0;
             var oldestInput = double.PositiveInfinity;
             for (var pass = 0; pass < MaxPassesPerFrame && processed < MaxCommandsPerFrame &&
@@ -207,6 +241,11 @@ namespace SwipeClean.Cleaning
             if (processed > 0)
             {
                 Graphics.Blit(_stateRead, _composite, _compositeMaterial);
+                _coverageDirty = true;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+                _diagnosticHasWiped = true;
+                SampleThresholdProbe(beforeBrush);
+#endif
                 if (!double.IsPositiveInfinity(oldestInput))
                 {
                     LastInputToSubmitMilliseconds = (Time.realtimeSinceStartupAsDouble - oldestInput) * 1000d;
@@ -214,9 +253,11 @@ namespace SwipeClean.Cleaning
             }
         }
 
-        private void RequestCoverage()
+        private void RequestCoverage(bool sampleFreshFingerprint = false)
         {
-            if (_coveragePending || _reductionChain.Count == 0)
+            // Keep fresh snapshots moving during a wipe, even while earlier snapshots are returning.
+            var pendingLimit = sampleFreshFingerprint ? MaxFingerprintReadbacksInFlight : 1;
+            if (_pendingCoverageRequests >= pendingLimit || _reductionChain.Count == 0)
             {
                 return;
             }
@@ -224,20 +265,25 @@ namespace SwipeClean.Cleaning
             var requestedAt = Time.realtimeSinceStartupAsDouble;
             _nextCoverageAt = requestedAt + CoverageIntervalSeconds;
             LastCoverageRequestTimeSeconds = requestedAt;
-            Texture source = _stateRead;
-            for (var i = 0; i < _reductionChain.Count; i++)
-            {
-                _reduceMaterial.SetInt("_InputIsPacked", i == 0 ? 0 : 1);
-                Graphics.Blit(source, _reductionChain[i], _reduceMaterial);
-                source = _reductionChain[i];
-            }
+            _coverageDirty = false;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            if (_probeReductionFrame != Time.frameCount)
+#endif
+                ReduceCoverage();
 
             if (!UsesSynchronousCoverage)
             {
-                _coveragePending = true;
+                _pendingCoverageRequests++;
                 var requestGeneration = _generation;
+                var requestId = ++_coverageRequestId;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+                var injectFailure = _injectReadbackFailure && _diagnosticHasWiped;
                 AsyncGPUReadback.Request(_reductionChain[^1], 0, TextureFormat.RGBA32,
-                    request => OnCoverageReadback(request, requestGeneration, requestedAt));
+                    request => OnCoverageReadback(request, requestGeneration, requestId, requestedAt, injectFailure));
+#else
+                AsyncGPUReadback.Request(_reductionChain[^1], 0, TextureFormat.RGBA32,
+                    request => OnCoverageReadback(request, requestGeneration, requestId, requestedAt));
+#endif
             }
             else
             {
@@ -245,18 +291,77 @@ namespace SwipeClean.Cleaning
             }
         }
 
-        private void OnCoverageReadback(AsyncGPUReadbackRequest request, int requestGeneration, double requestedAt)
+        private void ReduceCoverage()
+        {
+            Texture source = _stateRead;
+            for (var i = 0; i < _reductionChain.Count; i++)
+            {
+                _reduceMaterial.SetInt("_InputIsPacked", i == 0 ? 0 : 1);
+                Graphics.Blit(source, _reductionChain[i], _reduceMaterial);
+                source = _reductionChain[i];
+            }
+        }
+
+#if SWIPECLEAN_M1_DIAGNOSTICS
+        private void SampleThresholdProbe(double beforeBrush)
+        {
+            if (!_traceThreshold || !SystemInfo.supportsAsyncGPUReadback || _probeCrossingFrame != int.MaxValue)
+                return;
+
+            var frame = Time.frameCount;
+            var generation = _probeGeneration;
+            var initialMass = _initialMeanMass;
+            ReduceCoverage();
+            _probeReductionFrame = frame;
+            AsyncGPUReadback.Request(_reductionChain[^1], 0, TextureFormat.RGBA32, request =>
+            {
+                if (!IsInitialized || generation != _probeGeneration || request.hasError)
+                    return;
+
+                var data = request.GetData<byte>();
+                if (data.Length < 2)
+                    return;
+
+                var score = Mathf.Clamp01(1f - DecodeMass(data[0], data[1]) / initialMass);
+                if (score >= _diagnosticTarget && frame < _probeCrossingFrame)
+                {
+                    _probeCrossingFrame = frame;
+                    Debug.Log(FormattableString.Invariant(
+                        $"[SwipeClean M1 QA] crossing stain={_stain} frame={frame} beforeBrush={beforeBrush:F6} score={score:F5}"));
+                }
+                else if (score >= _diagnosticTarget - 0.025f && frame < _probeCrossingFrame)
+                {
+                    Debug.Log(FormattableString.Invariant(
+                        $"[SwipeClean M1 QA] below stain={_stain} frame={frame} score={score:F5}"));
+                }
+            });
+        }
+#endif
+
+        private void OnCoverageReadback(AsyncGPUReadbackRequest request, int requestGeneration, int requestId, double requestedAt,
+            bool injectFailure = false)
         {
             if (!IsInitialized || requestGeneration != _generation)
             {
                 return;
             }
 
-            _coveragePending = false;
-            if (request.hasError)
+            _pendingCoverageRequests--;
+            if (requestId <= _lastAppliedCoverageRequestId)
+                return;
+
+            if (request.hasError || injectFailure)
             {
+#if SWIPECLEAN_M1_DIAGNOSTICS
+                if (injectFailure)
+                    Debug.Log($"[SwipeClean M1 QA] injected async failure frame={Time.frameCount} stain={_stain}");
+#endif
                 _forceSynchronousCoverage = true;
+                _generation++;
+                _pendingCoverageRequests = 0;
                 Debug.LogWarning("[SwipeClean] Async GPU coverage readback failed; using synchronous mobile fallback.");
+                ReduceCoverage();
+                _coverageDirty = false;
                 ReadCoverageSynchronously(requestedAt);
                 return;
             }
@@ -264,6 +369,7 @@ namespace SwipeClean.Cleaning
             var data = request.GetData<byte>();
             if (data.Length >= 2)
             {
+                _lastAppliedCoverageRequestId = requestId;
                 LastReadbackMilliseconds = (Time.realtimeSinceStartupAsDouble - requestedAt) * 1000d;
                 ApplyMeanMass(DecodeMass(data[0], data[1]));
             }
@@ -279,6 +385,13 @@ namespace SwipeClean.Cleaning
             var packed = pixel.GetRawTextureData<byte>();
             LastReadbackMilliseconds = (Time.realtimeSinceStartupAsDouble - requestedAt) * 1000d;
             ApplyMeanMass(DecodeMass(packed[0], packed[1]));
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            if (_injectReadbackFailure)
+            {
+                Debug.Log(FormattableString.Invariant(
+                    $"[SwipeClean M1 QA] sync stain={_stain} frame={Time.frameCount} score={Cleanliness01:F5} readbackMs={LastReadbackMilliseconds:F2}"));
+            }
+#endif
             DestroyOwned(pixel);
         }
 
@@ -366,6 +479,9 @@ namespace SwipeClean.Cleaning
 
         public void Dispose()
         {
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            _probeGeneration++;
+#endif
             DisposeResources();
             IsInitialized = false;
             _generation++;
@@ -394,7 +510,9 @@ namespace SwipeClean.Cleaning
             _updateMaterial = null;
             _compositeMaterial = null;
             _reduceMaterial = null;
-            _coveragePending = false;
+            _pendingCoverageRequests = 0;
+            _coverageRequestId = _lastAppliedCoverageRequestId = 0;
+            _coverageDirty = false;
             _forceSynchronousCoverage = false;
         }
 

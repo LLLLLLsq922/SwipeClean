@@ -66,6 +66,22 @@ namespace SwipeClean.UI
         private double _previousTime;
         private uint _sequence;
         private float _smoothedFps = 60f;
+#if SWIPECLEAN_M1_DIAGNOSTICS
+        private Texture2D _diagnosticFrameStrip;
+        private readonly Color32[] _diagnosticFramePixels = new Color32[18];
+
+        private void LateUpdate()
+        {
+            if (_diagnosticFrameStrip == null)
+                return;
+
+            var frame = Time.frameCount;
+            for (var bit = 0; bit < 16; bit++)
+                _diagnosticFramePixels[bit + 1] = (frame & (1 << bit)) != 0 ? Color.white : Color.black;
+            _diagnosticFrameStrip.SetPixels32(_diagnosticFramePixels);
+            _diagnosticFrameStrip.Apply(false);
+        }
+#endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void EnsureCreated()
@@ -157,6 +173,27 @@ namespace SwipeClean.UI
             safeObject.transform.SetParent(canvasObject.transform, false);
             _safeRoot = safeObject.GetComponent<RectTransform>();
             Stretch(_safeRoot);
+
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            if (M1DeviceDiagnostics.TraceThreshold)
+            {
+                var strip = new GameObject("M1 Frame Marker", typeof(RectTransform), typeof(RawImage));
+                strip.transform.SetParent(_canvas.transform, false);
+                var stripImage = strip.GetComponent<RawImage>();
+                stripImage.raycastTarget = false;
+                stripImage.rectTransform.anchorMin = new Vector2(0.34f, 0.970f);
+                stripImage.rectTransform.anchorMax = new Vector2(0.66f, 0.990f);
+                stripImage.rectTransform.offsetMin = stripImage.rectTransform.offsetMax = Vector2.zero;
+                _diagnosticFrameStrip = new Texture2D(18, 1, TextureFormat.RGBA32, false, true)
+                {
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp
+                };
+                _diagnosticFramePixels[0] = Color.magenta;
+                _diagnosticFramePixels[17] = Color.cyan;
+                stripImage.texture = _diagnosticFrameStrip;
+            }
+#endif
 
             if (EventSystem.current == null)
             {
@@ -269,6 +306,10 @@ namespace SwipeClean.UI
             surfaceObject.AddComponent<RectMask2D>();
 
             _cleaningSurface = gameObject.AddComponent<GpuCleaningSurface>();
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            _cleaningSurface.ConfigureDiagnostics(_level.CompletionThreshold,
+                M1DeviceDiagnostics.TraceThreshold, M1DeviceDiagnostics.InjectReadbackFailure);
+#endif
             if (!_cleaningSurface.Initialize(512, hasAir ? SurfaceStain.Dust : SurfaceStain.Fingerprint))
             {
                 return false;
@@ -610,6 +651,10 @@ namespace SwipeClean.UI
                 _residueMarker.gameObject.SetActive(false);
             }
             _levelHint.text = "擦拭完成";
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            Debug.Log(System.FormattableString.Invariant(
+                $"[SwipeClean M1 QA] complete level={_level.Id} frame={Time.frameCount} time={Time.realtimeSinceStartupAsDouble:F6} sync={_cleaningSurface.UsesSynchronousCoverage}"));
+#endif
             if (_level == PrototypeLevel.Fingerprint)
             {
                 _dustUnlocked = true;
@@ -943,6 +988,10 @@ namespace SwipeClean.UI
 
         private void OnDestroy()
         {
+#if SWIPECLEAN_M1_DIAGNOSTICS
+            if (_diagnosticFrameStrip != null)
+                Destroy(_diagnosticFrameStrip);
+#endif
             if (_instance != this)
             {
                 return;
